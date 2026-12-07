@@ -9,6 +9,7 @@ import {
   boundDiagnosticJson,
   SsoLoginDiagnostic,
 } from "./sso-login-diagnostic";
+import { SSO_TIMEOUT_MESSAGE } from "./sso-transport-error";
 
 jest.mock("@sparcs-clubs/api/common/util/logger", () => ({
   __esModule: true,
@@ -29,7 +30,10 @@ describe("Client", () => {
     hex: jest.fn(() => "fixed-state"),
   } satisfies RandomGenerator;
 
-  afterEach(() => jest.restoreAllMocks());
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
 
   function createClient() {
     return new Client("client-id", "secret-key", clock, randomGenerator);
@@ -198,8 +202,12 @@ describe("Client", () => {
       expect(diagnostic.stage).toBe("sso_request");
       expect(diagnostic.sso).toEqual({
         profileState: "http_error",
+        startedAt: "2026-06-03T00:00:00.000Z",
+        elapsedMs: expect.any(Number),
+        timeoutMs: 60_000,
         httpStatus: status,
         upstreamErrorCode: "ERR_BAD_RESPONSE",
+        transport: { kind: "http_response" },
         transportErrorName: "AxiosError",
         transportErrorMessage: "SSO HTTP request failed",
         transportErrorStack: {
@@ -215,20 +223,52 @@ describe("Client", () => {
   );
 
   it("times out SSO requests and preserves the timeout reason for failure recording", async () => {
-    const post = jest
-      .spyOn(axios, "post")
-      .mockRejectedValue(new AxiosError("timeout", "ECONNABORTED"));
+    jest.useFakeTimers();
+    const post = jest.spyOn(axios, "post").mockImplementation(async () => {
+      jest.advanceTimersByTime(60_000);
+      throw new AxiosError(SSO_TIMEOUT_MESSAGE, "ECONNABORTED");
+    });
     const diagnostic: SsoLoginDiagnostic = { stage: "start" };
     await expect(
       createClient().get_user_info("auth-code", diagnostic),
     ).rejects.toThrow("INVALID_OBJECT");
     expect(post).toHaveBeenCalledWith(expect.any(String), expect.any(String), {
       timeout: 60000,
+      timeoutErrorMessage: SSO_TIMEOUT_MESSAGE,
     });
     expect(diagnostic).toMatchObject({
       stage: "sso_request",
-      sso: { upstreamErrorCode: "ECONNABORTED" },
+      sso: {
+        elapsedMs: 60_000,
+        upstreamErrorCode: "ECONNABORTED",
+        transport: { kind: "client_timeout" },
+      },
     });
+  });
+
+  it("records a short network timeout independently of the configured timer", async () => {
+    jest.useFakeTimers();
+    const cause = Object.assign(new Error("connect failed"), {
+      code: "ETIMEDOUT",
+      syscall: "connect",
+      address: "192.0.2.1",
+    });
+    jest.spyOn(axios, "post").mockImplementation(async () => {
+      jest.advanceTimersByTime(247);
+      throw AxiosError.from(cause);
+    });
+    const diagnostic: SsoLoginDiagnostic = { stage: "start" };
+
+    await expect(
+      createClient().get_user_info("auth-code", diagnostic),
+    ).rejects.toThrow("INVALID_OBJECT");
+    expect(diagnostic.sso).toMatchObject({
+      elapsedMs: 247,
+      timeoutMs: 60_000,
+      upstreamErrorCode: "ETIMEDOUT",
+      transport: { kind: "network_error", cause: { syscall: "connect" } },
+    });
+    expect(JSON.stringify(diagnostic.sso)).not.toContain("192.0.2.1");
   });
 
   it("omits arbitrary upstream error codes and missing response status", async () => {
@@ -294,6 +334,9 @@ describe("Client", () => {
       expect(diagnostic.sso).toEqual({
         httpStatus: status,
         profileState: "http_error",
+        startedAt: "2026-06-03T00:00:00.000Z",
+        elapsedMs: expect.any(Number),
+        timeoutMs: 60_000,
       });
     },
   );
