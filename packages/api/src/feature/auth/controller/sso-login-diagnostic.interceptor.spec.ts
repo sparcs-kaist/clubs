@@ -7,6 +7,7 @@ import {
 import { JwtService } from "@nestjs/jwt";
 import { Test } from "@nestjs/testing";
 import { Prisma } from "@prisma/client";
+import axios, { AxiosError } from "axios";
 import { lastValueFrom, throwError } from "rxjs";
 import request from "supertest";
 
@@ -29,6 +30,7 @@ import { SsoLoginFailureRepository } from "../repository/sso-login-failure/sso-l
 import { AuthService } from "../service/auth.service";
 import { SsoClientService } from "../service/sso-client.service";
 import { SsoLoginFailureService } from "../service/sso-login-failure.service";
+import { Client } from "../util/sparcs-sso";
 import { AuthController } from "./auth.controller";
 import { SsoLoginDiagnosticInterceptor } from "./sso-login-diagnostic.interceptor";
 
@@ -165,6 +167,9 @@ describe("SSO failure logging HTTP boundary", () => {
     jwt.sign.mockReturnValue("private-issued-token");
     logs.create.mockResolvedValue(undefined);
   });
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
   afterAll(async () => {
     await app.close();
   });
@@ -263,12 +268,16 @@ describe("SSO failure logging HTTP boundary", () => {
       const response = await callback().expect(302);
       expect(response.headers.location).toContain("/errors/not-iam-login");
       expect(logs.create).toHaveBeenCalledTimes(1);
-      expect(logs.create.mock.calls[0][0]).toMatchObject({
+      const [failure] = logs.create.mock.calls[0];
+      expect(failure).toMatchObject({
         occurredAt: now,
         stage: "session_validation",
         errorName: "InvalidSsoState",
         httpStatus: 401,
       });
+      expect(failure.diagnostics.data.request.elapsedMs).toBeGreaterThanOrEqual(
+        0,
+      );
       expect(sso.getUserInfo).not.toHaveBeenCalled();
     },
   );
@@ -478,6 +487,47 @@ describe("SSO failure logging HTTP boundary", () => {
     ).not.toContain("private-db-secret");
   });
 
+  it("stores SSO network evidence under the failed callback's trace ID", async () => {
+    const client = new Client("fixture", config.ssoSecretKey, clock, random);
+    const cause = Object.assign(new Error("connect 192.0.2.9"), {
+      code: "ETIMEDOUT",
+      syscall: "connect",
+      address: "192.0.2.9",
+    });
+    jest.spyOn(axios, "post").mockRejectedValue(AxiosError.from(cause));
+    sso.getUserInfo.mockImplementation((code, diagnostic) =>
+      client.get_user_info(code, diagnostic),
+    );
+    const response = await callback().expect(500);
+
+    expect(logs.create).toHaveBeenCalledTimes(1);
+    const [row] = logs.create.mock.calls[0];
+    expect(row).toMatchObject({
+      traceId: response.headers["x-sso-login-trace-id"],
+      stage: "sso_request",
+      diagnostics: {
+        data: {
+          request: { elapsedMs: expect.any(Number) },
+          sso: {
+            elapsedMs: expect.any(Number),
+            timeoutMs: 60_000,
+            transport: {
+              kind: "network_error",
+              cause: {
+                code: "ETIMEDOUT",
+                syscall: "connect",
+                addressFamily: "IPv4",
+              },
+            },
+          },
+        },
+      },
+    });
+    const persisted = JSON.stringify(row);
+    expect(persisted).not.toContain("192.0.2.9");
+    expect(persisted).not.toContain("private-code");
+  });
+
   it("removes authentication values from error name/message/stack and metadata", async () => {
     const error = new Error(
       "private-code expected-state client-private-secret Authorization: Bearer header-secret password=unseen-password https://x.test/?code=unknown-code&state=unknown-state",
@@ -544,14 +594,22 @@ describe("SSO failure logging HTTP boundary", () => {
       }),
     } as unknown as ExecutionContext;
     const original = new HttpException("original", 403);
+    const timer = jest.spyOn(performance, "now").mockReturnValue(1000);
     await expect(
       lastValueFrom(
         interceptor.intercept(context, {
-          handle: () => throwError(() => original),
+          handle: () =>
+            throwError(() => {
+              timer.mockReturnValue(1050);
+              return original;
+            }),
         }),
       ),
     ).rejects.toBe(original);
     expect(logs.create).toHaveBeenCalledTimes(1);
+    expect(
+      logs.create.mock.calls[0][0].diagnostics.data.request.elapsedMs,
+    ).toBe(50);
     expect(logger.error).toHaveBeenCalledWith(
       expect.stringContaining("SSO failure log unavailable"),
     );

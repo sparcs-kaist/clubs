@@ -60,6 +60,12 @@ import는 타 도메인 모델의 직접 조회·수정 권한을 부여하지 �
 - SSO 응답 상태, 파싱 실패 대상, 허용한 통신 오류 코드.
 - 요청의 code/state/session 존재 여부, user agent, IP.
 
+TU-528 적용 후 실패 행의 `diagnostics.data`에서 다음 정보를 조회할 수 있다.
+
+- `request.elapsedMs`는 Clubs가 해당 요청 처리를 시작해서 실패를 기록하기 직전까지의 시간이다.
+- `sso.startedAt`은 SSO HTTP 요청 시작 시각(UTC)이다. `sso.elapsedMs`는 응답 또는 오류를 받을 때까지의 실측 시간이고, `sso.timeoutMs`는 클라이언트에 설정한 제한이다. 두 경과 시간은 단조 시계로 측정한다.
+- `sso.transport.kind`는 HTTP 오류 응답(`http_response`), Axios 타이머 만료(`client_timeout`), 하위 연결 오류(`network_error`), 원인 미상(`unknown`)을 구분한다. HTTP 응답에 알려진 SSO 거절 사유가 있으면 `ssoErrorCode`에 남긴다. 하위 오류에 운영체제 정보가 있으면 `cause`에, 여러 주소의 연결 오류가 있으면 `attempts`에 최대 4개까지 기록한다. 주소는 IPv4·IPv6 여부만 남긴다.
+
 code/state 원문, 쿠키, Authorization, 발급 토큰, SSO 서명/secret,
 Axios config/request는 저장하지 않는다. 허용된 문자열 안의 비밀값도 정제한다.
 JSON 결과는 최대 64 KiB이며 문자열·배열·깊이 제한과 생략 표시를 적용한다.
