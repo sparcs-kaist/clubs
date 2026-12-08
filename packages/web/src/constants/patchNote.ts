@@ -5,6 +5,14 @@ export interface patchNote {
 }
 
 const patchNoteList: patchNote[] = [
+  // clubs:auto-patch-note version=v.0.1.31 source=923fc2f87697
+  {
+    version: "v.0.1.31",
+    date: new Date("2026.12.07"),
+    patchNoteContent: `Clubs v0.1.31
+내부 개선
+`,
+  },
   // clubs:auto-patch-note version=v.0.1.30 source=7b66666f46b7
   {
     version: "v.0.1.30",
