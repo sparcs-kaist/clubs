@@ -37,6 +37,7 @@ export class SsoLoginDiagnosticInterceptor implements NestInterceptor {
   ) {}
 
   intercept(context: ExecutionContext, next: CallHandler) {
+    const startedAt = performance.now();
     const req = context.switchToHttp().getRequest<Request>();
     const res = context.switchToHttp().getResponse<Response>();
     const traceId = this.random.uuid();
@@ -51,6 +52,7 @@ export class SsoLoginDiagnosticInterceptor implements NestInterceptor {
     const record = async (error: unknown) => {
       if (recorded) return;
       recorded = true;
+      const elapsedMs = Math.round(performance.now() - startedAt);
       let httpStatus = 500;
       if (error instanceof HttpException) httpStatus = error.getStatus();
       if (error instanceof ZodError) httpStatus = 400;
@@ -94,6 +96,7 @@ export class SsoLoginDiagnosticInterceptor implements NestInterceptor {
         const diagnostics = boundDiagnosticJson(
           {
             request: {
+              elapsedMs,
               userAgent: req.headers["user-agent"],
               ip: req.ip,
               hasSession: !!req.session,

@@ -7,6 +7,11 @@ import { RandomGenerator } from "@sparcs-clubs/api/common/random/random-generato
 
 import { SSOUser } from "../dto/sparcs-sso.dto";
 import { captureSsoProfile, SsoLoginDiagnostic } from "./sso-login-diagnostic";
+import {
+  describeSsoTransportError,
+  safeTransportCode,
+  SSO_TIMEOUT_MESSAGE,
+} from "./sso-transport-error";
 
 // CONVERT SPARCS SSO V2 Client Version 1.1 TO TYPESCRIPT
 // VALID ONLY AFTER ----(NOT VALID) ----
@@ -37,7 +42,7 @@ export class Client {
 
   private readonly VERSION_PREFIX: string = "v2/";
 
-  private readonly TIMEOUT: number = 60;
+  private readonly timeoutMs = 60_000;
 
   private URLS: Urls = {
     token_require: "token/require/",
@@ -133,13 +138,21 @@ export class Client {
      */
     const diagnostic: SsoLoginDiagnostic = context ?? { stage: "sso_request" };
     diagnostic.stage = "sso_request";
-    diagnostic.sso = { profileState: "not_received" };
+    diagnostic.sso = {
+      profileState: "not_received",
+      startedAt: this.clock.now().toISOString(),
+      timeoutMs: this.timeoutMs,
+    };
+    const started = performance.now();
     try {
-      const r: AxiosResponse = await axios.post(
-        url,
-        querystring.stringify(data),
-        { timeout: this.TIMEOUT * 1000 },
-      );
+      const r: AxiosResponse = await axios
+        .post(url, querystring.stringify(data), {
+          timeout: this.timeoutMs,
+          timeoutErrorMessage: SSO_TIMEOUT_MESSAGE,
+        })
+        .finally(() => {
+          diagnostic.sso.elapsedMs = Math.round(performance.now() - started);
+        });
       diagnostic.stage = "sso_response";
       diagnostic.sso.httpStatus = r.status;
       if (r.status !== 200) {
@@ -206,28 +219,13 @@ export class Client {
         diagnostic.sso.profileState = "http_error";
         diagnostic.sso.transportErrorName = "AxiosError";
         diagnostic.sso.transportErrorMessage = "SSO HTTP request failed";
+        diagnostic.sso.transport = describeSsoTransportError(error);
         diagnostic.sso.transportErrorStack = captureErrorFrames(error);
         const httpStatus = error.response?.status;
         if (Number.isInteger(httpStatus)) {
           diagnostic.sso.httpStatus = httpStatus;
         }
-        // Error messages/config/body can contain the signed request or tokens.
-        const allowedCodes = [
-          "ERR_BAD_REQUEST",
-          "ERR_BAD_RESPONSE",
-          "ERR_NETWORK",
-          "ERR_CANCELED",
-          "ECONNABORTED",
-          "ECONNRESET",
-          "ECONNREFUSED",
-          "ETIMEDOUT",
-          "ENOTFOUND",
-          "EAI_AGAIN",
-          "ERR_FR_TOO_MANY_REDIRECTS",
-        ];
-        diagnostic.sso.upstreamErrorCode = allowedCodes.includes(error.code)
-          ? error.code
-          : "UNRECOGNIZED";
+        diagnostic.sso.upstreamErrorCode = safeTransportCode(error.code);
       }
       throw new Error("INVALID_OBJECT");
     }
