@@ -1,4 +1,5 @@
 import { Inject, Injectable } from "@nestjs/common";
+import { Agent, globalAgent } from "node:https";
 
 import { CLOCK, Clock } from "@sparcs-clubs/api/common/clock/clock";
 import {
@@ -14,12 +15,20 @@ import { SsoLoginDiagnostic } from "../util/sso-login-diagnostic";
 @Injectable()
 export class SsoClientService {
   private readonly client: Client;
+  private readonly tokenInfoAgent?: Agent;
 
   constructor(
     appConfigService: AppConfigService,
     @Inject(CLOCK) clock: Clock,
     @Inject(RANDOM_GENERATOR) randomGenerator: RandomGenerator,
   ) {
+    if (appConfigService.isProduction) {
+      this.tokenInfoAgent = new Agent({
+        ...globalAgent.options,
+        // Allow time for a TCP retransmission before trying the next address.
+        autoSelectFamilyAttemptTimeout: 2_000,
+      });
+    }
     this.client = new Client(
       appConfigService.ssoClientId,
       appConfigService.ssoSecretKey,
@@ -33,6 +42,6 @@ export class SsoClientService {
   }
 
   getUserInfo(code: string, diagnostic?: SsoLoginDiagnostic): Promise<SSOUser> {
-    return this.client.get_user_info(code, diagnostic);
+    return this.client.get_user_info(code, diagnostic, this.tokenInfoAgent);
   }
 }
