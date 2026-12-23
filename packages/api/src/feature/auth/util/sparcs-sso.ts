@@ -1,5 +1,6 @@
 import axios, { AxiosResponse } from "axios";
 import * as crypto from "crypto";
+import type { Agent } from "node:https";
 import * as querystring from "querystring";
 
 import { Clock } from "@sparcs-clubs/api/common/clock/clock";
@@ -131,6 +132,7 @@ export class Client {
     url: string,
     data: querystring.ParsedUrlQueryInput,
     context?: SsoLoginDiagnostic,
+    httpsAgent?: Agent,
   ): Promise<SSOUser> {
     /**
      *@SSO
@@ -147,6 +149,7 @@ export class Client {
     try {
       const r: AxiosResponse = await axios
         .post(url, querystring.stringify(data), {
+          httpsAgent,
           timeout: this.timeoutMs,
           timeoutErrorMessage: SSO_TIMEOUT_MESSAGE,
         })
@@ -256,6 +259,7 @@ export class Client {
   public async get_user_info(
     code: string,
     diagnostic?: SsoLoginDiagnostic,
+    httpsAgent?: Agent,
   ): Promise<SSOUser> {
     /*
     Exchange a code to user information
@@ -276,7 +280,12 @@ export class Client {
       sign,
     };
     // eslint-disable-next-line no-underscore-dangle
-    return this._post_data(this.URLS.token_info, params, diagnostic);
+    return this._post_data(
+      this.URLS.token_info,
+      params,
+      diagnostic,
+      httpsAgent,
+    );
   }
 
   public get_logout_url(sid: string, redirect_uri: string): string {
