@@ -5,6 +5,15 @@ export interface patchNote {
 }
 
 const patchNoteList: patchNote[] = [
+  // clubs:auto-patch-note version=v.0.1.32 source=f457e9ab604a
+  {
+    version: "v.0.1.32",
+    date: new Date("2026.12.28"),
+    patchNoteContent: `Clubs v0.1.32
+오류 수정은 다음과 같습니다.
+- 로그인 서버 연결이 잠시 지연될 때 로그인이 너무 빨리 실패하지 않도록 연결 대기 시간을 늘렸습니다. (#1984)
+`,
+  },
   // clubs:auto-patch-note version=v.0.1.31 source=923fc2f87697
   {
     version: "v.0.1.31",
